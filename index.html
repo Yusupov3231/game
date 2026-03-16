@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>2D Gun Game - M416 Unlock Fixed</title>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3/dist/phaser.js"></script>
+<style>
+body{margin:0;background:#111;color:white;font-family:Arial}
+#ui{
+ position:fixed;top:10px;left:10px;
+ background:rgba(0,0,0,.6);padding:10px;z-index:10
+}
+#shop{
+ display:none;position:fixed;inset:0;
+ background:rgba(0,0,0,.9);
+ text-align:center;padding-top:100px;z-index:20
+}
+button{padding:10px 22px;font-size:18px;margin:10px;cursor:pointer}
+</style>
+</head>
+
+<body>
+
+<div id="ui">
+Health: <span id="health">100</span><br>
+Pistol Ammo: <span id="pAmmo">20</span><br>
+M416 Ammo: <span id="rAmmo">0</span><br>
+Money: $<span id="money">0</span><br>
+Gun: <span id="gun">PISTOL</span><br>
+1=Pistol | 2=M416<br>
+P=Pause | B=Shop
+</div>
+
+<div id="shop">
+<h1>SHOP</h1>
+<button id="buyPistolAmmoBtn">+10 Pistol Ammo ($20)</button><br>
+<button id="unlockBtn">Unlock M416 ($500)</button><br>
+<button id="buyRifleAmmoBtn">+10 M416 Ammo ($25)</button><br>
+<button id="closeShopBtn">Resume</button>
+</div>
+
+<script>
+const config={
+ type:Phaser.AUTO,
+ width:window.innerWidth,
+ height:window.innerHeight,
+ backgroundColor:"#222",
+ physics:{default:"arcade"},
+ scene:{preload,create,update}
+};
+
+let game=new Phaser.Game(config);
+let player,bullets,enemies,enemyBullets;
+let keys,paused=false;
+let health=100,money=0;
+let pistolAmmo=20, rifleAmmo=0;
+let currentGun="pistol";
+let m416Unlocked=false;
+let lastShot=0,enemyTimer;
+
+const MAX_ENEMIES=5;
+
+function preload(){
+ this.add.graphics().fillStyle(0x00ff00).fillCircle(15,15,15)
+  .generateTexture("player",30,30);
+ this.add.graphics().fillStyle(0xff0000).fillRect(0,0,30,30)
+  .generateTexture("enemy",30,30);
+ this.add.graphics().fillStyle(0xffff00).fillRect(0,0,6,6)
+  .generateTexture("bullet",6,6);
+ this.add.graphics().fillStyle(0xff8800).fillRect(0,0,6,6)
+  .generateTexture("enemyBullet",6,6);
+}
+
+function create(){
+ player=this.physics.add.sprite(400,300,"player").setCollideWorldBounds(true);
+ bullets=this.physics.add.group();
+ enemies=this.physics.add.group();
+ enemyBullets=this.physics.add.group();
+
+ keys=this.input.keyboard.addKeys("W,A,S,D,P,B,ONE,TWO");
+
+ this.physics.add.overlap(bullets,enemies,hitEnemy,null,this);
+ this.physics.add.overlap(enemyBullets,player,hitPlayer,null,this);
+
+ this.input.on("pointerdown",()=>shoot(this));
+
+ enemyTimer=this.time.addEvent({
+  delay:4000,loop:true,
+  callback:()=>spawnEnemy(this)
+ });
+
+ keys.P.on("down",()=>togglePause(this));
+ keys.B.on("down",()=>openShop());
+
+ // ---- SHOP BUTTONS ----
+ document.getElementById("buyPistolAmmoBtn").addEventListener("click",()=>{
+   if(money>=20){
+     money-=20;
+     pistolAmmo+=10;
+     updateUI();
+   }
+ });
+
+ document.getElementById("unlockBtn").addEventListener("click",()=>{
+   if(m416Unlocked || money<500) return;
+   money-=500;
+   m416Unlocked=true;
+   document.getElementById("unlockBtn").innerText="M416 Unlocked";
+   updateUI();
+ });
+
+ document.getElementById("buyRifleAmmoBtn").addEventListener("click",()=>{
+   if(!m416Unlocked || money<25) return;
+   money-=25;
+   rifleAmmo+=10;
+   updateUI();
+ });
+
+ document.getElementById("closeShopBtn").addEventListener("click",closeShop);
+
+ updateUI();
+}
+
+function update(time){
+ if(paused || health<=0) return;
+
+ player.setVelocity(0);
+ if(keys.W.isDown) player.setVelocityY(-220);
+ if(keys.S.isDown) player.setVelocityY(220);
+ if(keys.A.isDown) player.setVelocityX(-220);
+ if(keys.D.isDown) player.setVelocityX(220);
+
+ if(Phaser.Input.Keyboard.JustDown(keys.ONE)) currentGun="pistol";
+ if(Phaser.Input.Keyboard.JustDown(keys.TWO) && m416Unlocked) currentGun="m416";
+
+ player.rotation=Phaser.Math.Angle.Between(
+  player.x,player.y,
+  this.input.activePointer.x,
+  this.input.activePointer.y
+ );
+
+ // --- ENEMIES ALWAYS CHASE ---
+ enemies.children.iterate(e=>{
+  if(!e) return;
+  this.physics.moveToObject(e,player,90);
+  let timeNow=performance.now();
+  if(timeNow>e.lastShot+1800){
+    e.lastShot=timeNow;
+    let b=enemyBullets.create(e.x,e.y,"enemyBullet");
+    this.physics.moveToObject(b,player,160);
+  }
+ });
+
+ updateUI();
+}
+
+function shoot(scene){
+ if(paused) return;
+
+ if(currentGun==="pistol"){
+  if(pistolAmmo<=0) return;
+  if(scene.time.now<lastShot+350) return;
+  pistolAmmo--;
+ }else{
+  if(!m416Unlocked || rifleAmmo<=0) return;
+  if(scene.time.now<lastShot+120) return;
+  rifleAmmo--;
+ }
+
+ lastShot=scene.time.now;
+ let b=bullets.create(player.x,player.y,"bullet");
+ scene.physics.velocityFromRotation(player.rotation,520,b.body.velocity);
+}
+
+function spawnEnemy(scene){
+ if(enemies.countActive(true)>=MAX_ENEMIES) return;
+ let x,y;
+ do{
+  x=Phaser.Math.Between(50,scene.scale.width-50);
+  y=Phaser.Math.Between(50,scene.scale.height-50);
+ }while(Phaser.Math.Distance.Between(x,y,player.x,player.y)<200);
+
+ let e=enemies.create(x,y,"enemy");
+ e.health=40;
+ e.lastShot=0;
+}
+
+function hitEnemy(b,e){
+ b.destroy();
+ e.health-=currentGun==="pistol"?20:35;
+ if(e.health<=0){
+  e.destroy();
+  money+= currentGun==="pistol"?8:11;
+  updateUI();
+ }
+}
+
+function hitPlayer(p,b){
+ b.destroy();
+ health-=10;
+ if(health<=0){
+  paused=true;
+  p.scene.physics.world.isPaused=true;
+  alert("GAME OVER");
+ }
+}
+
+function togglePause(scene){
+ paused=!paused;
+ scene.physics.world.isPaused=paused;
+ enemyTimer.paused=paused;
+}
+
+function openShop(){
+ paused=true;
+ game.scene.scenes[0].physics.world.isPaused=true;
+ enemyTimer.paused=true;
+ document.getElementById("shop").style.display="block";
+}
+
+function closeShop(){
+ paused=false;
+ game.scene.scenes[0].physics.world.isPaused=false;
+ enemyTimer.paused=false;
+ document.getElementById("shop").style.display="none";
+}
+  
+function updateUI(){
+ healthEl.textContent=health;
+ pAmmoEl.textContent=pistolAmmo;
+ rAmmoEl.textContent=rifleAmmo;
+ moneyEl.textContent=money;
+ gunEl.textContent=currentGun.toUpperCase();
+}
+
+const healthEl=document.getElementById("health");
+const pAmmoEl=document.getElementById("pAmmo");
+const rAmmoEl=document.getElementById("rAmmo");
+const moneyEl=document.getElementById("money");
+const gunEl=document.getElementById("gun");
+</script>
+</body>
+</html>
+  
